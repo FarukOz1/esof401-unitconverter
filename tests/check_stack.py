@@ -7,6 +7,7 @@ from urllib.request import urlopen
 
 APP = "http://127.0.0.1:8000"
 GRAFANA = "http://127.0.0.1:3000"
+JAEGER = "http://127.0.0.1:16686"
 PROMETHEUS = GRAFANA + "/api/datasources/proxy/uid/prometheus"
 REQUESTS = 'converter_http_requests_total{job="unit-converter",endpoint="convert"}'
 
@@ -39,17 +40,41 @@ def counts():
     return {item["metric"]["status"]: float(item["value"][1]) for item in query(REQUESTS)}
 
 
+def latest_scrape():
+    samples = query('timestamp(up{job="unit-converter"} == 1)')
+    return float(samples[0]["value"][1]) if samples else 0
+
+
 def request_pair():
-    good = get_json(APP + "/convert?value=2.5&from=km&to=m")
+    with urlopen(APP + "/convert?value=2.5&from=km&to=m", timeout=3) as response:
+        good = json.load(response)
+        trace_id = response.headers.get("X-Trace-Id")
     if good.get("result") != 2500:
         raise RuntimeError(f"Unexpected conversion: {good}")
+    if not trace_id:
+        raise RuntimeError("The conversion response did not include a trace ID.")
     try:
         get_json(APP + "/convert?value=2.5&from=km&to=kg")
     except HTTPError as error:
         if error.code == 400:
-            return
+            return trace_id
         raise
     raise RuntimeError("Expected HTTP 400 for a conversion between different groups.")
+
+
+def conversion_trace(trace_id):
+    data = get_json(JAEGER + "/api/v3/traces/" + trace_id)["result"]
+    spans = [
+        span
+        for resource in data["resourceSpans"]
+        for scope in resource["scopeSpans"]
+        for span in scope["spans"]
+    ]
+    root_ids = {span["spanId"] for span in spans if span["name"] == "GET /convert"}
+    return any(
+        span["name"] == "convert units" and span.get("parentSpanId") in root_ids
+        for span in spans
+    )
 
 
 def check_stack():
@@ -60,9 +85,11 @@ def check_stack():
     if not dashboard["meta"]["provisioned"] or len(dashboard["dashboard"]["panels"]) < 2:
         raise RuntimeError("Expected the provisioned dashboard with at least two panels.")
 
-    wait_for("Prometheus to scrape the API", lambda: query('up{job="unit-converter"} == 1'))
+    last_scrape = wait_for("Prometheus to scrape the API", latest_scrape)
+    wait_for("a fresh scrape before measuring the counters", lambda: latest_scrape() > last_scrape)
+    wait_for("Jaeger to start", lambda: get_json(JAEGER + "/api/v3/services").get("services") is not None)
     before = counts()
-    request_pair()
+    trace_id = request_pair()
 
     def new_counts():
         current = counts()
@@ -72,6 +99,8 @@ def check_stack():
 
     after = wait_for("both HTTP statuses to appear in Grafana's data source", new_counts)
     print(f"Grafana can read the API counters: HTTP 200 = {after['200']:.0f}, HTTP 400 = {after['400']:.0f}")
+    wait_for("a conversion trace with both spans", lambda: conversion_trace(trace_id))
+    print(f"Jaeger received GET /convert and its child span: {trace_id}")
 
 
 if __name__ == "__main__":

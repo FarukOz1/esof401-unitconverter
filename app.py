@@ -5,7 +5,8 @@ import os
 from datetime import datetime, timezone
 from time import perf_counter
 
-from flask import Flask, Response, g, request
+from flask import Flask, Response, g, render_template, request
+from opentelemetry import trace
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -17,6 +18,8 @@ from prometheus_client import (
 from waitress import serve
 from werkzeug.exceptions import HTTPException
 
+from tracing import configure_tracing
+
 
 # Each factor converts one unit to the base unit for its group.
 UNITS = {
@@ -24,6 +27,27 @@ UNITS = {
     "mass": {"g": 0.001, "kg": 1, "lb": 0.45359237},
     "time": {"s": 1, "min": 60, "h": 3600},
 }
+
+tracer = trace.get_tracer(__name__)
+
+
+def convert_value(raw_value, source, target):
+    try:
+        value = float(raw_value)
+    except ValueError:
+        return {"error": "Value must be a number."}, 400
+
+    if not math.isfinite(value):
+        return {"error": "Value must be a finite number."}, 400
+
+    for factors in UNITS.values():
+        if source in factors and target in factors:
+            result = value * (factors[source] / factors[target])
+            if not math.isfinite(result):
+                return {"error": "Result is outside the supported range."}, 400
+            return {"value": value, "from": source, "to": target, "result": result}, 200
+
+    return {"error": "Choose two units from the same group."}, 400
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -62,30 +86,27 @@ def create_app():
         {"student": student}
     )
 
+    @app.get("/")
+    def home():
+        return render_template("converter.html", units=UNITS, student=student)
+
     @app.get("/units")
     def units():
         return {group: list(factors) for group, factors in UNITS.items()}
 
     @app.get("/convert")
     def convert():
-        source = request.args.get("from", "").strip().lower()
-        target = request.args.get("to", "").strip().lower()
-        try:
-            value = float(request.args.get("value", ""))
-        except ValueError:
-            return {"error": "value must be a number"}, 400
-
-        if not math.isfinite(value):
-            return {"error": "value must be a finite number"}, 400
-
-        for factors in UNITS.values():
-            if source in factors and target in factors:
-                result = value * (factors[source] / factors[target])
-                if not math.isfinite(result):
-                    return {"error": "result is outside the supported range"}, 400
-                return {"value": value, "from": source, "to": target, "result": result}
-
-        return {"error": "choose two units from the same group in /units"}, 400
+        with tracer.start_as_current_span("GET /convert", kind=trace.SpanKind.SERVER) as span:
+            span.set_attribute("http.request.method", "GET")
+            span.set_attribute("http.route", "/convert")
+            source = request.args.get("from", "").strip().lower()
+            target = request.args.get("to", "").strip().lower()
+            with tracer.start_as_current_span("convert units"):
+                payload, status = convert_value(request.args.get("value", ""), source, target)
+            span.set_attribute("http.response.status_code", status)
+            trace_id = span.get_span_context().trace_id
+            headers = {"X-Trace-Id": f"{trace_id:032x}"} if trace_id else {}
+            return payload, status, headers
 
     @app.get("/health")
     def health():
@@ -143,6 +164,7 @@ if __name__ == "__main__":
     handler.setFormatter(JsonLogFormatter())
     logging.basicConfig(level=logging.INFO, handlers=[handler])
 
+    configure_tracing()
     app = create_app()
     host = os.environ.get("APP_HOST", "127.0.0.1")
     port = int(os.environ.get("APP_PORT", "8000"))

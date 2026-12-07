@@ -22,6 +22,13 @@ class ConverterTests(unittest.TestCase):
         self.assertIn("kg", response.json["mass"])
         self.assertIn("h", response.json["time"])
 
+    def test_converter_page(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Unit Converter", response.data)
+        self.assertIn(b'action="/convert"', response.data)
+        self.assertIn(b'value="km" selected', response.data)
+
     def test_conversions(self):
         cases = [
             ("2.5", "km", "m", 2500),

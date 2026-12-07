@@ -1,3 +1,6 @@
 *
 !app.py
+!tracing.py
 !requirements.txt
+!templates/
+!templates/converter.html

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unit Converter</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 system-ui, sans-serif;
+      color: #152422;
+      background: #eef4f1;
+      --line: #c6d4cf;
+      --muted: #4d655e;
+      --accent: #145b4b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 56rem); margin: clamp(2rem, 8vw, 5.5rem) auto; }
+    header { margin-bottom: 1.6rem; }
+    h1 { margin: 0; line-height: 1.12; font-size: clamp(2rem, 6vw, 3.5rem); letter-spacing: -.05em; }
+    h2 { font-size: 1rem; margin: 0; }
+    header p, footer { color: var(--muted); margin: .55rem 0 0; }
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      border: 1px solid var(--line);
+      border-radius: 1.15rem;
+      overflow: hidden;
+      background: white;
+      box-shadow: 0 15px 36px #153e3010;
+    }
+    form, .result { padding: clamp(1.1rem, 4vw, 2rem); }
+    form { display: grid; gap: 1rem; }
+    label { display: grid; gap: .3rem; font-weight: 650; }
+    input, select, button { font: inherit; min-height: 2.85rem; border-radius: .55rem; }
+    input, select { width: 100%; background: #fff; border: 1px solid #aebeb8; padding: .45rem .65rem; color: inherit; }
+    button { border: 1px solid var(--accent); cursor: pointer; }
+    .units { display: grid; grid-template-columns: minmax(0, 1fr) 2.85rem minmax(0, 1fr); gap: .6rem; align-items: end; }
+    #swap { color: var(--accent); background: #eaf3ef; font-size: 1.25rem; }
+    #convert { color: white; background: var(--accent); padding: .5rem 1rem; font-weight: 700; }
+    #convert:hover { background: #0f493c; }
+    #convert:disabled { cursor: progress; opacity: .7; }
+    :focus-visible { outline: 3px solid #135ba3; outline-offset: 2px; }
+    .result {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-width: 0;
+      min-height: 11rem;
+      background: #dceee6;
+      border-left: 1px solid var(--line);
+    }
+    output { line-height: 1.15; font-weight: 750; font-size: clamp(1.65rem, 5vw, 3.15rem); margin: .55rem 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    #detail { margin: 0; color: var(--muted); }
+    .result[data-error="true"] output { color: #8a2b28; font-size: 1.75rem; }
+    footer { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-top: 1.05rem; font-size: .9rem; }
+    footer a { color: var(--accent); }
+    .student { margin-right: auto; }
+    @media (max-width: 39rem) {
+      .workspace { grid-template-columns: 1fr; }
+      .result { border-left: 0; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Unit Converter</h1>
+      <p>Convert length, mass, and time.</p>
+    </header>
+    <div class="workspace">
+      <form id="converter" action="{{ url_for('convert') }}" method="get">
+        <label>Value
+          <input name="value" inputmode="decimal" value="2.5" required>
+        </label>
+        <div class="units">
+          {% for field, label, selected in [('from', 'From', 'km'), ('to', 'To', 'm')] %}
+            {% if field == 'to' %}
+              <button id="swap" type="button" aria-label="Swap units" title="Swap units">⇄</button>
+            {% endif %}
+            <label>{{ label }}
+              <select name="{{ field }}">
+                {% for group, options in units.items() %}
+                  <optgroup label="{{ group|title }}">
+                    {% for unit in options %}
+                      <option value="{{ unit }}"{% if unit == selected %} selected{% endif %}>{{ unit }}</option>
+                    {% endfor %}
+                  </optgroup>
+                {% endfor %}
+              </select>
+            </label>
+          {% endfor %}
+        </div>
+        <button id="convert" type="submit">Convert</button>
+      </form>
+      <section class="result" aria-labelledby="result-label" aria-live="polite" aria-atomic="true">
+        <h2 id="result-label">Result</h2>
+        <output form="converter" id="result">—</output>
+        <p id="detail">Choose two units and select Convert.</p>
+      </section>
+    </div>
+    <footer>
+      <span class="student">{% if student != "ESOF401" %}{{ student }} · {% endif %}ESOF401</span>
+      <a href="{{ url_for('units') }}">Supported units</a>
+      <a href="{{ url_for('health') }}">Health check</a>
+    </footer>
+  </main>
+  <script>
+    const form = document.querySelector("#converter");
+    const result = document.querySelector("#result");
+    const detail = document.querySelector("#detail");
+    const submit = document.querySelector("#convert");
+    const number = new Intl.NumberFormat("en", { maximumSignificantDigits: 12 });
+
+    document.querySelector("#swap").addEventListener("click", () => {
+      const from = form.elements.namedItem("from");
+      const to = form.elements.namedItem("to");
+      [from.value, to.value] = [to.value, from.value];
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const params = new URLSearchParams(new FormData(form));
+      params.set("value", params.get("value").trim().replace(",", "."));
+      submit.disabled = true;
+      result.parentElement.dataset.error = "false";
+      detail.textContent = "Converting…";
+      try {
+        const response = await fetch(form.action + "?" + params);
+        const data = await response.json();
+        if (!response.ok) {
+          result.parentElement.dataset.error = "true";
+          result.textContent = "Conversion failed";
+          detail.textContent = data.error;
+          return;
+        }
+        result.textContent = number.format(data.result) + " " + data.to;
+        detail.textContent = number.format(data.value) + " " + data.from + " → " + data.to;
+      } catch {
+        result.parentElement.dataset.error = "true";
+        result.textContent = "Connection failed";
+        detail.textContent = "Could not reach the converter. Try again.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

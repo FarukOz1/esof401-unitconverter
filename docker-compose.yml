@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       DEMO_NAME: ${DEMO_NAME:-ESOF401}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -38,6 +39,16 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    command: ["--config", "/etc/jaeger/config.yml"]
+    environment:
+      JAEGER_LISTEN_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:16686:16686"
+    volumes:
+      - ./monitoring/jaeger.yml:/etc/jaeger/config.yml:ro
 
 volumes:
   prometheus-data:

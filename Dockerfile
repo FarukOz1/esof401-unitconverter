@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_HOST=0.0.0.0
 
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
-COPY app.py .
+COPY app.py tracing.py ./
+COPY templates/ templates/
 
 USER 10001
 EXPOSE 8000

@@ -24,7 +24,7 @@ def wait_for(label, check):
             result = check()
             if result:
                 return result
-        except (URLError, TimeoutError) as error:
+        except (URLError, ConnectionError, TimeoutError) as error:
             result = error
         time.sleep(1)
     raise RuntimeError(f"Timed out waiting for {label}. Last result: {result}")
